@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Content Scraper & Rewriter</title>
+<script src="https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.0/marked.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #161a22;
+    --panel-2: #1d2330;
+    --border: #2a3242;
+    --text: #e6e9ef;
+    --muted: #9aa3b2;
+    --accent: #6ea8ff;
+    --accent-2: #4d8df0;
+    --warn: #ffb454;
+    --err: #ff6b6b;
+    --ok: #4ade80;
+    --hl-warn: #4a3a1a;
+    --hl-err: #4a1f1f;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f6f9;
+      --panel: #ffffff;
+      --panel-2: #f0f2f6;
+      --border: #d6dae3;
+      --text: #16181d;
+      --muted: #5a6473;
+      --hl-warn: #fff3d6;
+      --hl-err: #ffe2e2;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; line-height: 1.5; }
+  body { padding: 24px; max-width: 980px; margin: 0 auto; }
+  header h1 { margin: 0 0 6px; font-size: 26px; }
+  header p { margin: 0 0 20px; color: var(--muted); font-size: 14px; }
+  section { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  section h2 { margin: 0 0 12px; font-size: 16px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+  details { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; }
+  details summary { cursor: pointer; font-weight: 600; user-select: none; }
+  .settings-grid { display: grid; grid-template-columns: 140px 1fr; gap: 10px 14px; margin-top: 12px; align-items: center; }
+  .settings-grid label { color: var(--muted); font-size: 13px; }
+  .settings-grid input, .settings-grid select { padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 14px; font-family: inherit; }
+  .settings-grid input:focus, .settings-grid select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button { padding: 9px 16px; background: var(--accent); color: #0c1320; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 14px; font-family: inherit; }
+  button:hover:not(:disabled) { background: var(--accent-2); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+  button.secondary:hover:not(:disabled) { background: var(--border); }
+  button.danger { background: var(--err); color: #0c1320; }
+  input[type="text"], textarea { width: 100%; padding: 10px 12px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 14px; font-family: inherit; }
+  input[type="text"]:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .row > * { flex: 0 0 auto; }
+  .row.grow > input { flex: 1 1 200px; }
+  .toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .toggle button { background: var(--panel-2); color: var(--muted); border-radius: 0; padding: 8px 14px; }
+  .toggle button.active { background: var(--accent); color: #0c1320; }
+  .result-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .result-item { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; cursor: pointer; transition: border-color 0.15s; }
+  .result-item:hover { border-color: var(--accent); }
+  .result-item.selected { border-color: var(--accent); background: var(--panel); }
+  .result-item .title { font-weight: 600; font-size: 15px; margin-bottom: 4px; }
+  .result-item .url { font-size: 12px; color: var(--muted); margin-bottom: 6px; word-break: break-all; }
+  .result-item .snippet { font-size: 13px; color: var(--muted); }
+  .badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--panel-2); color: var(--muted); margin-left: 6px; }
+  .badge.engine-google { color: #ffb454; }
+  .badge.engine-duckduckgo { color: #4ade80; }
+  .output-box { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-top: 12px; max-height: 500px; overflow-y: auto; }
+  .output-box[contenteditable] { white-space: pre-wrap; }
+  .output-box h1, .output-box h2, .output-box h3 { margin-top: 1.2em; }
+  .output-box h1:first-child, .output-box h2:first-child, .output-box h3:first-child { margin-top: 0; }
+  .output-box.rtl { direction: rtl; text-align: right; }
+  .annotation-warn { background: var(--hl-warn); color: var(--warn); padding: 1px 6px; border-radius: 4px; font-size: 12px; font-weight: 600; }
+  .annotation-err { background: var(--hl-err); color: var(--err); padding: 1px 6px; border-radius: 4px; font-size: 12px; font-weight: 600; }
+  .status { font-size: 13px; color: var(--muted); margin-top: 8px; min-height: 18px; }
+  .status.error { color: var(--err); }
+  .status.ok { color: var(--ok); }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--muted); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: middle; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .meta { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  small.hint { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; line-height: 1.4; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .toolbar .grow { flex: 1; }
+  .pill { display: inline-block; padding: 2px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; font-size: 12px; color: var(--muted); }
+  .empty-state { color: var(--muted); font-size: 13px; padding: 8px 0; font-style: italic; }
+  pre { background: var(--panel-2); padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 12px; }
+  a { color: var(--accent); }
+  .footnote { color: var(--muted); font-size: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Content Scraper & Rewriter</h1>
+  <p>Search a subject → scrape the top source → rewrite in human voice (EN / עברית) → inline fact-check.</p>
+</header>
+
+<details id="settingsPanel">
+  <summary>⚙️ LLM API settings (BYOK — bring your own key, stored in localStorage)</summary>
+  <div class="settings-grid">
+    <label for="provider">Provider</label>
+    <select id="provider">
+      <option value="openai">OpenAI</option>
+      <option value="anthropic">Anthropic (browser CORS, see hint)</option>
+      <option value="openrouter">OpenRouter</option>
+      <option value="custom">Custom OpenAI-compatible</option>
+    </select>
+    <label for="apiKey">API key</label>
+    <input type="password" id="apiKey" placeholder="sk-..." autocomplete="off" />
+    <label for="model">Model</label>
+    <input type="text" id="model" placeholder="gpt-4o-mini" />
+    <label for="baseUrl">Base URL (custom only)</label>
+    <input type="text" id="baseUrl" placeholder="https://api.openai.com/v1" />
+    <label></label>
+    <div class="row">
+      <button id="saveSettings" class="secondary">Save</button>
+      <button id="testKey" class="secondary">Test key</button>
+      <span id="testStatus" class="status"></span>
+    </div>
+  </div>
+  <small class="hint" id="providerHint"></small>
+</details>
+
+<section id="step1">
+  <h2>1 · Subject</h2>
+  <div class="row grow">
+    <input type="text" id="subject" placeholder="e.g. how to prune tomato plants for higher yield" />
+    <select id="searchEngine" style="padding: 9px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; color: var(--text);">
+      <option value="auto">Auto (try Google → DuckDuckGo)</option>
+      <option value="google">Google (often blocks via proxy)</option>
+      <option value="duckduckgo">DuckDuckGo HTML (reliable)</option>
+    </select>
+    <button id="searchBtn">Search</button>
+  </div>
+  <small class="hint">CORS proxies rotate. If a search fails, try the other engine or paste article text directly below.</small>
+  <div id="manualScrapeArea" style="margin-top: 12px;">
+    <details>
+      <summary>Or paste article URL + content manually (skip search/scrape)</summary>
+      <div style="margin-top: 10px;">
+        <input type="text" id="manualUrl" placeholder="https://source-article-url.com/..." style="margin-bottom: 8px;" />
+        <textarea id="manualText" rows="6" placeholder="Paste the article text here..."></textarea>
+        <button id="useManual" class="secondary" style="margin-top: 8px;">Use this text</button>
+      </div>
+    </details>
+  </div>
+  <div id="searchStatus" class="status"></div>
+  <div id="searchResults" class="result-list"></div>
+</section>
+
+<section id="step2" hidden>
+  <h2>2 · Source</h2>
+  <div id="sourceInfo"></div>
+  <div id="scrapedBox" class="output-box" style="white-space: pre-wrap;"></div>
+  <div class="meta" id="scrapedMeta"></div>
+  <div class="toolbar">
+    <button id="rescrapeBtn" class="secondary">Re-scrape</button>
+    <span class="grow"></span>
+    <span class="pill" id="engineBadge"></span>
+  </div>
+</section>
+
+<section id="step3" hidden>
+  <h2>3 · Rewrite & fact-check</h2>
+  <div class="row">
+    <div class="toggle">
+      <button id="langEn" class="active" data-lang="en">English</button>
+      <button id="langHe" data-lang="he">עברית</button>
+    </div>
+    <button id="rewriteBtn">Rewrite + Fact-check</button>
+    <span class="pill" id="langNote"></span>
+  </div>
+  <div id="rewriteStatus" class="status"></div>
+  <div id="rewriteBox" class="output-box"></div>
+  <div class="toolbar">
+    <button id="copyBtn" class="secondary">Copy markdown</button>
+    <button id="downloadBtn" class="secondary">Download .md</button>
+    <span class="grow"></span>
+    <span class="meta" id="rewriteMeta"></span>
+  </div>
+  <small class="footnote">
+    Fact-check flags: <span class="annotation-warn">⚠️ UNVERIFIED</span> = claim cannot be confirmed from the original source.
+    <span class="annotation-err">❌ CONTRADICTS</span> = claim conflicts with the source. Manual review is still wise — model checks are heuristic.
+  </small>
+</section>
+
+<script>
+"use strict";
+
+/* ============================================================
+   State + persistence
+   ============================================================ */
+const STORAGE_KEY = "csr_settings_v1";
+const state = {
+  provider: "openai",
+  apiKey: "",
+  model: "gpt-4o-mini",
+  baseUrl: "",
+  subject: "",
+  results: [],
+  selectedSource: null,
+  scrapedText: "",
+  scrapedTitle: "",
+  scrapedUrl: "",
+  engine: "",
+  language: "en",
+  rewrittenText: "",
+};
+
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) Object.assign(state, JSON.parse(raw));
+  } catch (e) {}
+  document.getElementById("provider").value = state.provider;
+  document.getElementById("apiKey").value = state.apiKey;
+  document.getElementById("model").value = state.model;
+  document.getElementById("baseUrl").value = state.baseUrl;
+  updateProviderHint();
+}
+function saveSettings() {
+  state.provider = document.getElementById("provider").value;
+  state.apiKey = document.getElementById("apiKey").value.trim();
+  state.model = document.getElementById("model").value.trim() || state.model;
+  state.baseUrl = document.getElementById("baseUrl").value.trim();
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  updateProviderHint();
+  setStatus("searchStatus", "Settings saved.", "ok");
+}
+function updateProviderHint() {
+  const hints = {
+    openai: "OpenAI: works in the browser directly. Get a key at platform.openai.com.",
+    anthropic: "Anthropic: works in browser only if your account has 'dangerous direct browser access' enabled, or use a proxy. Many setups will fail with CORS.",
+    openrouter: "OpenRouter: routes to many models. Get a key at openrouter.ai.",
+    custom: "Any OpenAI-compatible endpoint (LM Studio, Ollama with --cors, Together, Groq, etc.).",
+  };
+  document.getElementById("providerHint").textContent = hints[state.provider] || "";
+  if (state.provider === "openai" && !state.model) state.model = "gpt-4o-mini";
+  if (state.provider === "anthropic" && !state.model) state.model = "claude-3-5-sonnet-20241022";
+  if (state.provider === "openrouter" && !state.model) state.model = "openai/gpt-4o-mini";
+  if (state.provider === "openai" && !document.getElementById("model").value) document.getElementById("model").value = state.model;
+  if (state.provider === "anthropic" && !document.getElementById("model").value) document.getElementById("model").value = state.model;
+  if (state.provider === "openrouter" && !document.getElementById("model").value) document.getElementById("model").value = state.model;
+}
+
+/* ============================================================
+   CORS proxies + fetch with fallback
+   ============================================================ */
+const PROXIES = [
+  (u) => `https://corsproxy.io/?${encodeURIComponent(u)}`,
+  (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+  (u) => `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(u)}`,
+  (u) => `https://cors-anywhere.herokuapp.com/${u}`,
+];
+
+async function fetchViaProxies(url, opts = {}) {
+  let lastErr;
+  for (const wrap of PROXIES) {
+    try {
+      const proxied = wrap(url);
+      const r = await fetch(proxied, { method: opts.method || "GET", headers: opts.headers, body: opts.body });
+      if (r.ok || r.status === 304) {
+        const ct = r.headers.get("content-type") || "";
+        return { text: await r.text(), contentType: ct, proxy: proxied };
+      }
+      lastErr = new Error(`HTTP ${r.status} via ${wrap(url).slice(0, 60)}`);
+    } catch (e) { lastErr = e; }
+  }
+  throw new Error("All CORS proxies failed. The target site likely blocks scraping, or all proxies are down. Last error: " + (lastErr?.message || "unknown"));
+}
+
+/* ============================================================
+   Search: DuckDuckGo HTML (primary) + Google (fallback)
+   ============================================================ */
+function parseDuckDuckGo(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const items = [...doc.querySelectorAll(".result, .web-result")];
+  const results = [];
+  items.forEach((el) => {
+    const a = el.querySelector("a.result__a, a.result-link");
+    if (!a) return;
+    let href = a.getAttribute("href") || "";
+    // DuckDuckGo wraps real URL in /l/?uddg=...
+    try {
+      const u = new URL(href, "https://duckduckgo.com");
+      const uddg = u.searchParams.get("uddg");
+      if (uddg) href = uddg;
+    } catch (e) {}
+    const title = (a.textContent || "").trim();
+    const snippetEl = el.querySelector(".result__snippet, .result-snippet");
+    const snippet = snippetEl ? (snippetEl.textContent || "").trim() : "";
+    if (href && title) results.push({ title, url: href, snippet });
+  });
+  return results;
+}
+
+function parseGoogle(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const results = [];
+  // Google's organic results typically sit inside <div class="g"> ... or inside MJJH7c etc.
+  const candidates = doc.querySelectorAll("div.g, div.MjjYud, div[data-hveid]");
+  const seen = new Set();
+  candidates.forEach((el) => {
+    const a = el.querySelector("a[href^='http']:not([href*='google.com/']):not([href*='youtube.com/redirect'])");
+    const h3 = el.querySelector("h3");
+    if (!a || !h3) return;
+    let href = a.getAttribute("href") || "";
+    if (href.startsWith("/url?q=")) {
+      try { href = new URLSearchParams(href.slice(6)).get("q") || href; } catch (e) {}
+    }
+    if (!href || seen.has(href)) return;
+    seen.add(href);
+    const title = (h3.textContent || "").trim();
+    const snip = el.querySelector(".VwiC3b, .yXgKk, .st, .lEBKkf, .ITREkc");
+    const snippet = snip ? (snip.textContent || "").trim() : "";
+    if (title) results.push({ title, url: href, snippet });
+  });
+  return results;
+}
+
+async function searchDuckDuckGo(query) {
+  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=us-en`;
+  const { text } = await fetchViaProxies(url);
+  return { engine: "duckduckgo", results: parseDuckDuckGo(text) };
+}
+
+async function searchGoogle(query) {
+  const url = `https://www.google.com/search?q=${encodeURIComponent(query)}&num=10&hl=en`;
+  const { text } = await fetchViaProxies(url);
+  const results = parseGoogle(text);
+  if (results.length === 0) {
+    // Google often returns a consent/CAPTCHA page — surface that
+    if (/consent|i'm not a robot|captcha/i.test(text)) {
+      throw new Error("Google returned a consent/CAPTCHA page — switch to DuckDuckGo.");
+    }
+  }
+  return { engine: "google", results };
+}
+
+async function runSearch(query) {
+  const engine = document.getElementById("searchEngine").value;
+  if (engine === "duckduckgo") return await searchDuckDuckGo(query);
+  if (engine === "google") return await searchGoogle(query);
+  // auto: try DDG first (more reliable via proxies), then Google
+  try {
+    const r = await searchDuckDuckGo(query);
+    if (r.results.length > 0) return r;
+  } catch (e) { console.warn(e); }
+  return await searchGoogle(query);
+}
+
+/* ============================================================
+   Scrape article with Mozilla Readability
+   ============================================================ */
+async function scrapeArticle(url) {
+  const { text: html } = await fetchViaProxies(url);
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  // Strip noise before Readability
+  doc.querySelectorAll("script, style, noscript, iframe, nav, header, footer, aside, [role='navigation'], [role='banner'], [role='contentinfo'], .ad, .advertisement, .sidebar, .comments, .share, .social, .related, .promo, .popup, .cookie, .newsletter").forEach((el) => el.remove());
+  let title = (doc.querySelector("title")?.textContent || "").trim();
+  let articleText = "";
+  try {
+    const reader = new Readability(doc, { charThreshold: 200, keepClasses: false });
+    const parsed = reader.parse();
+    if (parsed && parsed.textContent && parsed.textContent.trim().length > 200) {
+      title = parsed.title || title;
+      // Strip URLs from links, keep paragraph text
+      const tmp = new DOMParser().parseFromString(parsed.content || "", "text/html");
+      tmp.querySelectorAll("a").forEach((a) => {
+        const t = a.textContent || "";
+        a.replaceWith(document.createTextNode(t));
+      });
+      articleText = (tmp.body?.textContent || parsed.textContent || "").replace(/\s+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    }
+  } catch (e) {
+    console.warn("Readability failed, falling back:", e);
+  }
+  if (!articleText) {
+    const paras = [...doc.querySelectorAll("p, h1, h2, h3, h4, li, blockquote")];
+    articleText = paras.map((p) => p.textContent.trim()).filter(Boolean).join("\n\n");
+  }
+  return { title, text: articleText, url };
+}
+
+/* ============================================================
+   LLM call (OpenAI-compatible + Anthropic)
+   ============================================================ */
+async function callLLM(messages, opts = {}) {
+  if (!state.apiKey) throw new Error("No API key set. Open settings (top of page) and save your key.");
+  const provider = state.provider;
+  let url, headers, body;
+  if (provider === "anthropic") {
+    url = "https://api.anthropic.com/v1/messages";
+    headers = {
+      "x-api-key": state.apiKey,
+      "anthropic-version": "2023-06-01",
+      "Content-Type": "application/json",
+      "anthropic-dangerous-direct-browser-access": "true",
+    };
+    const sys = messages.find((m) => m.role === "system")?.content || "";
+    const rest = messages.filter((m) => m.role !== "system");
+    body = {
+      model: state.model,
+      max_tokens: opts.maxTokens || 4096,
+      system: sys,
+      messages: rest,
+    };
+  } else {
+    const base = state.baseUrl || (provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1");
+    url = `${base.replace(/\/+$/, "")}/chat/completions`;
+    headers = {
+      "Authorization": `Bearer ${state.apiKey}`,
+      "Content-Type": "application/json",
+    };
+    if (provider === "openrouter") {
+      headers["HTTP-Referer"] = location.origin;
+      headers["X-Title"] = "Content Scraper & Rewriter";
+    }
+    body = {
+      model: state.model,
+      messages,
+      max_tokens: opts.maxTokens || 4096,
+      temperature: opts.temperature ?? 0.4,
+    };
+  }
+  const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+  if (!r.ok) {
+    const errTxt = await r.text();
+    throw new Error(`LLM HTTP ${r.status}: ${errTxt.slice(0, 400)}`);
+  }
+  const data = await r.json();
+  if (provider === "anthropic") return data.content?.[0]?.text || "";
+  return data.choices?.[0]?.message?.content || "";
+}
+
+async function testKey() {
+  const status = document.getElementById("testStatus");
+  status.innerHTML = '<span class="spinner"></span>Testing…';
+  try {
+    const reply = await callLLM([
+      { role: "user", content: "Reply with exactly: OK" },
+    ], { maxTokens: 20 });
+    if (/ok/i.test(reply)) {
+      status.className = "status ok";
+      status.textContent = "Key works. ✓";
+    } else {
+      status.className = "status";
+      status.textContent = `Got reply: ${reply.slice(0, 60)}`;
+    }
+  } catch (e) {
+    status.className = "status error";
+    status.textContent = "Failed: " + e.message;
+  }
+}
+
+/* ============================================================
+   Rewrite + Fact-check prompts
+   ============================================================ */
+const REWRITE_SYSTEM = "You are a precise senior editor who rewrites articles without losing facts or adding filler.";
+
+function buildRewritePrompt(text, lang) {
+  const langName = lang === "he" ? "Hebrew" : "English";
+  const heCliches = lang === "he"
+    ? "Also avoid Hebrew AI tells: 'בעולם המודרני והדינמי', 'חשוב לציין', 'במאמר זה נסקור', 'אין ספק ש', 'מה שמעניין במיוחד', 'נכון להיום', 'בסופו של דבר', 'לסיכום'."
+    : "";
+  return `Rewrite the following article in ${langName}.
+
+Strict rules:
+- Preserve every factual claim, number, date, name, and quote from the original.
+- Use natural, varied sentence rhythm — mix short and long sentences.
+- No clichés or AI tells. Avoid: "in today's fast-paced world", "it is important to note", "delve into", "moreover", "furthermore", "in conclusion", "when it comes to", "whether you're a X or Y", "have you ever wondered", "let's dive in", "imagine a world where", "here's why", "let's explore", "game-changer", "unlock the potential", "navigate the landscape", "a testament to", "at the end of the day".
+- No filler openers or generic closings.
+- Use concrete, specific language. Prefer active voice.
+- Preserve headings as Markdown (# ## ###).
+- Do NOT add facts that are not in the original. If something is unclear, paraphrase it as unclear.
+- Output only the rewritten article, no preamble, no closing summary.
+${heCliches}
+
+Article to rewrite:
+---
+${text}
+---`;
+}
+
+const FACTCHECK_SYSTEM = "You are a meticulous fact-checker. You flag claims that diverge from the source. You are conservative: only flag claims you can identify as unsupported, distorted, or contradicting the source.";
+
+function buildFactCheckPrompt(original, rewritten) {
+  return `Compare the REWRITTEN article to the ORIGINAL source.
+
+For each factual claim in the rewrite, decide:
+- ✅ Leave the sentence alone if it is fully supported by the original.
+- Append [⚠️ UNVERIFIED: <one short reason>] to a sentence when the rewrite adds a claim the original does not support, or when the original is silent/ambiguous on that point.
+- Append [❌ CONTRADICTS SOURCE: <one short reason>] when the rewrite directly conflicts with the original.
+
+Rules:
+- Place the flag at the END of the relevant sentence, before the period (or replace the period).
+- Be specific and conservative — do not flag stylistic paraphrases.
+- If the rewrite omits a fact, that is fine — only flag added or contradicted facts.
+- Keep all the rewritten text. Do not delete or summarize.
+- Output only the annotated article. No preamble.
+
+ORIGINAL SOURCE:
+---
+${original}
+---
+
+REWRITTEN ARTICLE:
+---
+${rewritten}
+---`;
+}
+
+/* ============================================================
+   Render rewritten output (markdown + inline badges)
+   ============================================================ */
+function renderAnnotatedMarkdown(md, lang) {
+  // Convert Markdown → HTML using marked
+  marked.setOptions({ breaks: false, gfm: true });
+  let html = marked.parse(md || "");
+  // Convert [⚠️ UNVERIFIED: ...] and [❌ CONTRADICTS SOURCE: ...] to badges
+  html = html.replace(/\[⚠️\s*UNVERIFIED:\s*([^\]]+)\]/g, '<span class="annotation-warn" title="$1">⚠️ UNVERIFIED: $1</span>');
+  html = html.replace(/\[❌\s*CONTRADICTS SOURCE:\s*([^\]]+)\]/g, '<span class="annotation-err" title="$1">❌ CONTRADICTS: $1</span>');
+  return html;
+}
+
+/* ============================================================
+   UI helpers
+   ============================================================ */
+function setStatus(id, msg, cls = "") {
+  const el = document.getElementById(id);
+  el.className = "status " + cls;
+  el.textContent = msg || "";
+}
+function showSection(id, on) {
+  document.getElementById(id).hidden = !on;
+}
+function escapeHtml(s) {
+  return (s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function wordCount(s) { return (s || "").trim().split(/\s+/).filter(Boolean).length; }
+
+/* ============================================================
+   Event wiring
+   ============================================================ */
+document.getElementById("saveSettings").addEventListener("click", saveSettings);
+document.getElementById("testKey").addEventListener("click", testKey);
+document.getElementById("provider").addEventListener("change", updateProviderHint);
+
+document.getElementById("searchBtn").addEventListener("click", async () => {
+  const subject = document.getElementById("subject").value.trim();
+  if (!subject) { setStatus("searchStatus", "Enter a subject first.", "error"); return; }
+  state.subject = subject;
+  setStatus("searchStatus", '<span class="spinner"></span>Searching…');
+  document.getElementById("searchResults").innerHTML = "";
+  showSection("step2", false);
+  showSection("step3", false);
+  try {
+    const { engine, results } = await runSearch(subject);
+    state.engine = engine;
+    if (!results.length) {
+      setStatus("searchStatus", `No results from ${engine}. Try the other engine or paste content manually below.`, "error");
+      return;
+    }
+    setStatus("searchStatus", `Found ${results.length} results via ${engine}. Click one to use it.`, "ok");
+    renderResults(results, engine);
+  } catch (e) {
+    setStatus("searchStatus", "Search failed: " + e.message, "error");
+  }
+});
+
+function renderResults(results, engine) {
+  const container = document.getElementById("searchResults");
+  container.innerHTML = "";
+  results.slice(0, 8).forEach((r, i) => {
+    const div = document.createElement("div");
+    div.className = "result-item";
+    div.dataset.url = r.url;
+    div.innerHTML = `
+      <div class="title">${escapeHtml(r.title)}</div>
+      <div class="url">${escapeHtml(r.url)}</div>
+      <div class="snippet">${escapeHtml(r.snippet.slice(0, 220))}</div>
+      <span class="badge engine-${engine}">#${i + 1} ${engine}</span>
+    `;
+    div.addEventListener("click", () => selectSource(r, div));
+    container.appendChild(div);
+  });
+}
+
+async function selectSource(r, el) {
+  document.querySelectorAll(".result-item").forEach((x) => x.classList.remove("selected"));
+  el.classList.add("selected");
+  state.selectedSource = r;
+  state.scrapedUrl = r.url;
+  showSection("step2", true);
+  document.getElementById("sourceInfo").innerHTML = `<strong>${escapeHtml(r.title)}</strong><div class="meta">${escapeHtml(r.url)}</div>`;
+  document.getElementById("scrapedBox").textContent = "";
+  document.getElementById("scrapedMeta").textContent = "";
+  document.getElementById("engineBadge").textContent = state.engine ? `engine: ${state.engine}` : "";
+  await doScrape();
+}
+
+async function doScrape() {
+  if (!state.scrapedUrl) return;
+  const box = document.getElementById("scrapedBox");
+  const meta = document.getElementById("scrapedMeta");
+  box.textContent = "Scraping…";
+  meta.textContent = "";
+  try {
+    const { title, text, url } = await scrapeArticle(state.scrapedUrl);
+    state.scrapedTitle = title;
+    state.scrapedText = text;
+    state.scrapedUrl = url;
+    box.textContent = text || "(no content extracted)";
+    meta.textContent = `${title} · ${wordCount(text)} words · ${text.length} chars`;
+    showSection("step3", true);
+  } catch (e) {
+    box.textContent = "Scrape failed: " + e.message + "\n\nIf the site blocks scraping, use the 'paste manually' option in step 1.";
+    meta.textContent = "";
+  }
+}
+
+document.getElementById("rescrapeBtn").addEventListener("click", doScrape);
+
+document.getElementById("useManual").addEventListener("click", () => {
+  const url = document.getElementById("manualUrl").value.trim();
+  const text = document.getElementById("manualText").value.trim();
+  if (!text) { alert("Paste some article text first."); return; }
+  state.scrapedUrl = url || "(manual)";
+  state.scrapedTitle = url ? (new URL(url, location.href).hostname || "Manual source") : "Manual source";
+  state.scrapedText = text;
+  state.engine = "manual";
+  document.getElementById("sourceInfo").innerHTML = `<strong>${escapeHtml(state.scrapedTitle)}</strong><div class="meta">${escapeHtml(url || "(no url)")}</div>`;
+  document.getElementById("scrapedBox").textContent = text;
+  document.getElementById("scrapedMeta").textContent = `${wordCount(text)} words · ${text.length} chars`;
+  document.getElementById("engineBadge").textContent = "engine: manual";
+  showSection("step2", true);
+  showSection("step3", true);
+});
+
+// Language toggle
+document.getElementById("langEn").addEventListener("click", () => setLang("en"));
+document.getElementById("langHe").addEventListener("click", () => setLang("he"));
+function setLang(lang) {
+  state.language = lang;
+  document.getElementById("langEn").classList.toggle("active", lang === "en");
+  document.getElementById("langHe").classList.toggle("active", lang === "he");
+  const note = document.getElementById("langNote");
+  note.textContent = lang === "he" ? "Output: עברית (RTL)" : "Output: English";
+  const outBox = document.getElementById("rewriteBox");
+  outBox.classList.toggle("rtl", lang === "he");
+}
+
+document.getElementById("rewriteBtn").addEventListener("click", async () => {
+  if (!state.scrapedText) { setStatus("rewriteStatus", "No source text to rewrite.", "error"); return; }
+  saveSettings();
+  if (!state.apiKey) { setStatus("rewriteStatus", "Set an API key in settings first.", "error"); return; }
+  const status = document.getElementById("rewriteStatus");
+  const btn = document.getElementById("rewriteBtn");
+  btn.disabled = true;
+  const lang = state.language;
+  status.innerHTML = '<span class="spinner"></span>Rewriting in ' + (lang === "he" ? "Hebrew" : "English") + '…';
+  document.getElementById("rewriteBox").innerHTML = "";
+  document.getElementById("rewriteMeta").textContent = "";
+  try {
+    const rewritten = await callLLM([
+      { role: "system", content: REWRITE_SYSTEM },
+      { role: "user", content: buildRewritePrompt(state.scrapedText, lang) },
+    ], { maxTokens: 4500, temperature: 0.45 });
+    state.rewrittenText = rewritten;
+    status.innerHTML = '<span class="spinner"></span>Fact-checking against source…';
+    const annotated = await callLLM([
+      { role: "system", content: FACTCHECK_SYSTEM },
+      { role: "user", content: buildFactCheckPrompt(state.scrapedText, rewritten) },
+    ], { maxTokens: 5500, temperature: 0.2 });
+    state.rewrittenText = annotated;
+    const html = renderAnnotatedMarkdown(annotated, lang);
+    document.getElementById("rewriteBox").innerHTML = html;
+    const warns = (annotated.match(/UNVERIFIED/g) || []).length;
+    const errs = (annotated.match(/CONTRADICTS/g) || []).length;
+    document.getElementById("rewriteMeta").textContent = `${wordCount(annotated)} words · ${warns} unverified · ${errs} contradict`;
+    status.className = "status ok";
+    status.textContent = `Done. ${warns} unverified, ${errs} contradict — review the badges inline.`;
+  } catch (e) {
+    status.className = "status error";
+    status.textContent = "Rewrite/fact-check failed: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("copyBtn").addEventListener("click", async () => {
+  if (!state.rewrittenText) return;
+  await navigator.clipboard.writeText(state.rewrittenText);
+  setStatus("rewriteStatus", "Copied to clipboard.", "ok");
+});
+
+document.getElementById("downloadBtn").addEventListener("click", () => {
+  if (!state.rewrittenText) return;
+  const blob = new Blob([state.rewrittenText], { type: "text/markdown;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  const safeSubject = (state.subject || "rewrite").replace(/[^a-z0-9_\-\u0590-\u05FF ]/gi, "_").slice(0, 50);
+  a.download = `${safeSubject || "rewrite"}.md`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+/* ============================================================
+   Boot
+   ============================================================ */
+loadSettings();
+setLang("en");
+</script>
+</body>
+</html>
