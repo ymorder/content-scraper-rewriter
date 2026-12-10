@@ -4,8 +4,9 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Content Scraper & Rewriter</title>
-<script src="https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/marked@12.0.0/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js" integrity="sha384-9PxKsCWFyeD5MBU9O+HvCer7oEKjk70414DZpYxnuOP7mVMJfd1TXIuHGaKiyRTG" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.0/marked.min.js" integrity="sha384-NNQgBjjuhtXzPmmy4gurS5X7P4uTt1DThyevz4Ua0IVK5+kazYQI1W27JHjbbxQz" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js" integrity="sha384-0wW2WsM7JTc/TTsxe+kNSzU+dvZH64ADzDeTAofsegjyZ0zHFqR13c2PNlRYidAV" crossorigin="anonymous"></script>
 <style>
   :root {
     --bg: #0f1115;
@@ -114,7 +115,7 @@
     <label for="apiKey">API key</label>
     <input type="password" id="apiKey" placeholder="sk-..." autocomplete="off" />
     <label for="model">Model</label>
-    <input type="text" id="model" placeholder="gpt-4o-mini" />
+    <input type="text" id="model" placeholder="gpt-6-luna" />
     <label for="baseUrl">Base URL (custom only)</label>
     <input type="text" id="baseUrl" placeholder="https://api.openai.com/v1" />
     <label></label>
@@ -199,7 +200,7 @@ const STORAGE_KEY = "csr_settings_v1";
 const state = {
   provider: "openai",
   apiKey: "",
-  model: "gpt-4o-mini",
+  model: "gpt-6-luna",
   baseUrl: "",
   subject: "",
   results: [],
@@ -212,11 +213,26 @@ const state = {
   rewrittenText: "",
 };
 
+const DEFAULT_MODELS = {
+  openai: "gpt-6-luna",
+  anthropic: "claude-sonnet-5-5",
+  openrouter: "openai/gpt-6-luna",
+};
+// Shut down by their providers (or shutting down by Jan 2027).
+const RETIRED_MODEL = /(^|\/)(claude-3|claude-2|gpt-4o|gpt-4-|gpt-3\.5|o1-|gemini-1\.|gemini-2\.0)/;
+function isRetiredModel(model) { return RETIRED_MODEL.test(model || ""); }
+// Newer OpenAI models reason before answering; send them the current token
+// parameter and leave temperature at its default.
+function isOpenAIReasoningModel(model) { return /(^|\/)(gpt-[5-9]|o[1-9])/.test(model || ""); }
+
 function loadSettings() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) Object.assign(state, JSON.parse(raw));
   } catch (e) {}
+  // Settings saved with a model that has since been shut down would fail on
+  // every call, so swap it for the current default.
+  if (isRetiredModel(state.model)) state.model = DEFAULT_MODELS[state.provider] || "";
   document.getElementById("provider").value = state.provider;
   document.getElementById("apiKey").value = state.apiKey;
   document.getElementById("model").value = state.model;
@@ -240,9 +256,9 @@ function updateProviderHint() {
     custom: "Any OpenAI-compatible endpoint (LM Studio, Ollama with --cors, Together, Groq, etc.).",
   };
   document.getElementById("providerHint").textContent = hints[state.provider] || "";
-  if (state.provider === "openai" && !state.model) state.model = "gpt-4o-mini";
-  if (state.provider === "anthropic" && !state.model) state.model = "claude-3-5-sonnet-20241022";
-  if (state.provider === "openrouter" && !state.model) state.model = "openai/gpt-4o-mini";
+  if (state.provider === "openai" && !state.model) state.model = DEFAULT_MODELS.openai;
+  if (state.provider === "anthropic" && !state.model) state.model = DEFAULT_MODELS.anthropic;
+  if (state.provider === "openrouter" && !state.model) state.model = DEFAULT_MODELS.openrouter;
   if (state.provider === "openai" && !document.getElementById("model").value) document.getElementById("model").value = state.model;
   if (state.provider === "anthropic" && !document.getElementById("model").value) document.getElementById("model").value = state.model;
   if (state.provider === "openrouter" && !document.getElementById("model").value) document.getElementById("model").value = state.model;
@@ -410,6 +426,9 @@ async function callLLM(messages, opts = {}) {
       system: sys,
       messages: rest,
     };
+    // Rewriting doesn't need extended thinking; turn it off on Sonnet 5.5 so
+    // short calls (like the key test) still get text back.
+    if (state.model === "claude-sonnet-5-5") body.thinking = { type: "between_tools" };
   } else {
     const base = state.baseUrl || (provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1");
     url = `${base.replace(/\/+$/, "")}/chat/completions`;
@@ -421,12 +440,13 @@ async function callLLM(messages, opts = {}) {
       headers["HTTP-Referer"] = location.origin;
       headers["X-Title"] = "Content Scraper & Rewriter";
     }
-    body = {
-      model: state.model,
-      messages,
-      max_tokens: opts.maxTokens || 4096,
-      temperature: opts.temperature ?? 0.4,
-    };
+    body = { model: state.model, messages };
+    if (isOpenAIReasoningModel(state.model)) {
+      body.max_completion_tokens = opts.maxTokens || 4096;
+    } else {
+      body.max_tokens = opts.maxTokens || 4096;
+      body.temperature = opts.temperature ?? 0.4;
+    }
   }
   const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
   if (!r.ok) {
@@ -434,7 +454,10 @@ async function callLLM(messages, opts = {}) {
     throw new Error(`LLM HTTP ${r.status}: ${errTxt.slice(0, 400)}`);
   }
   const data = await r.json();
-  if (provider === "anthropic") return data.content?.[0]?.text || "";
+  if (provider === "anthropic") {
+    if (data.stop_reason === "refusal") throw new Error("Claude declined this request. Try a different source or wording.");
+    return (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
+  }
   return data.choices?.[0]?.message?.content || "";
 }
 
@@ -525,7 +548,10 @@ function renderAnnotatedMarkdown(md, lang) {
   // Convert [⚠️ UNVERIFIED: ...] and [❌ CONTRADICTS SOURCE: ...] to badges
   html = html.replace(/\[⚠️\s*UNVERIFIED:\s*([^\]]+)\]/g, '<span class="annotation-warn" title="$1">⚠️ UNVERIFIED: $1</span>');
   html = html.replace(/\[❌\s*CONTRADICTS SOURCE:\s*([^\]]+)\]/g, '<span class="annotation-err" title="$1">❌ CONTRADICTS: $1</span>');
-  return html;
+  // The text comes from an AI rewrite of a scraped web page, so treat it as
+  // untrusted: strip scripts, event handlers and other active content before
+  // it touches the page (where the API key lives in localStorage).
+  return DOMPurify.sanitize(html);
 }
 
 /* ============================================================
